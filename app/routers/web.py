@@ -768,20 +768,73 @@ def handle_delete_prompt(
 
 
 # --- RECORDINGS & VALIDATION (REVIEWER+) ---
+ALLOWED_RECORDING_STATUSES = {
+    "uploaded",
+    "validating",
+    "validated",
+    "transcribed",
+    "reviewed",
+    "accepted",
+    "rejected",
+}
+
+
 @web_router.get("/recordings", response_class=HTMLResponse)
 def page_recordings(
     request: Request,
     status: Optional[str] = None,
+    speaker_id: Optional[str] = None,
+    group_by: Optional[str] = None,
     current_user: User = Depends(auth_service.require_web_roles(*REVIEWER_ROLES)),
     db: Session = Depends(get_db),
 ):
-    recordings = recording_service.get_recordings(db, status=status)
+    clean_status = status if status in ALLOWED_RECORDING_STATUSES else None
+    parsed_speaker_id: Optional[UUID] = None
+    if speaker_id and speaker_id.strip():
+        try:
+            parsed_speaker_id = UUID(speaker_id.strip())
+        except ValueError:
+            parsed_speaker_id = None
+
+    group_by_speaker = (group_by == "speaker")
+    recordings = recording_service.get_recordings(
+        db,
+        limit=250,
+        status=clean_status,
+        speaker_id=parsed_speaker_id,
+    )
+    speaker_options = recording_service.get_speakers_with_recording_counts(db, status=clean_status)
+
+    grouped_recordings = []
+    if group_by_speaker:
+        groups_map = {}
+        for rec in recordings:
+            spk = rec.session.speaker if rec.session and rec.session.speaker else None
+            key = str(spk.id) if spk else "unknown"
+            if key not in groups_map:
+                groups_map[key] = {
+                    "speaker": spk,
+                    "recordings": [],
+                    "total_sec": 0.0,
+                }
+            groups_map[key]["recordings"].append(rec)
+            groups_map[key]["total_sec"] += float(rec.duration_seconds or 0.0)
+        grouped_recordings = sorted(
+            groups_map.values(),
+            key=lambda g: len(g["recordings"]),
+            reverse=True,
+        )
+
     return templates.TemplateResponse(
         request=request,
         name="recordings_list.html",
         context={
             "recordings": recordings,
-            "current_status": status,
+            "grouped_recordings": grouped_recordings,
+            "group_by_speaker": group_by_speaker,
+            "speaker_options": speaker_options,
+            "selected_speaker_id": str(parsed_speaker_id) if parsed_speaker_id else "",
+            "current_status": clean_status,
             "current_user": current_user,
         },
     )

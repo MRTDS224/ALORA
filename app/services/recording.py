@@ -6,7 +6,7 @@ from uuid import UUID
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 from app.core.logging import get_logger
-from app.models import Prompt, Recording, Session as SessionModel
+from app.models import Prompt, Recording, Session as SessionModel, Speaker
 from app.services.audio_qa import analyze_wav_bytes
 from app.services.storage import storage_service
 
@@ -190,8 +190,13 @@ def get_recordings(
     status: Optional[str] = None,
     session_id: Optional[UUID] = None,
     prompt_id: Optional[UUID] = None,
+    speaker_id: Optional[UUID] = None,
 ) -> List[Recording]:
     q = db.query(Recording)
+    if speaker_id:
+        q = q.join(SessionModel, Recording.session_id == SessionModel.id).filter(
+            SessionModel.speaker_id == speaker_id
+        )
     if status:
         q = q.filter(Recording.recording_status == status)
     if session_id:
@@ -200,6 +205,33 @@ def get_recordings(
         q = q.filter(Recording.prompt_id == prompt_id)
 
     return q.order_by(Recording.created_at.desc()).offset(skip).limit(limit).all()
+
+
+def get_speakers_with_recording_counts(
+    db: Session,
+    status: Optional[str] = None,
+):
+    """Return active speakers with their recording counts and total duration (for /recordings filter)."""
+    q = (
+        db.query(
+            Speaker.id,
+            Speaker.speaker_code,
+            Speaker.region,
+            Speaker.gender,
+            Speaker.age_group,
+            func.count(Recording.id).label("rec_count"),
+            func.coalesce(func.sum(Recording.duration_seconds), 0.0).label("total_sec"),
+        )
+        .join(SessionModel, SessionModel.speaker_id == Speaker.id)
+        .join(Recording, Recording.session_id == SessionModel.id)
+    )
+    if status:
+        q = q.filter(Recording.recording_status == status)
+    return (
+        q.group_by(Speaker.id, Speaker.speaker_code, Speaker.region, Speaker.gender, Speaker.age_group)
+        .order_by(func.count(Recording.id).desc(), Speaker.speaker_code.asc())
+        .all()
+    )
 
 
 def get_recording_by_id(db: Session, recording_id: UUID) -> Optional[Recording]:
