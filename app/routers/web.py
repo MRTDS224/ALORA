@@ -844,18 +844,25 @@ def page_recordings(
 def page_recording_detail(
     request: Request,
     recording_id: str,
+    msg: Optional[str] = None,
+    error: Optional[str] = None,
     current_user: User = Depends(auth_service.require_web_roles(*REVIEWER_ROLES)),
     db: Session = Depends(get_db),
 ):
     from app.services import quality as quality_service
 
-    rec_uuid = UUID(recording_id)
+    try:
+        rec_uuid = UUID(recording_id)
+    except ValueError:
+        return RedirectResponse(url="/recordings", status_code=303)
+
     rec = recording_service.get_recording_by_id(db, rec_uuid)
     if not rec:
         return RedirectResponse(url="/recordings", status_code=303)
 
     qualities = quality_service.get_quality_annotations_by_recording(db, rec_uuid)
     last_quality = qualities[0] if qualities else None
+    all_speakers = speaker_service.get_speakers(db, limit=300)
 
     return templates.TemplateResponse(
         request=request,
@@ -864,9 +871,90 @@ def page_recording_detail(
             "recording": rec,
             "quality_history": qualities,
             "last_quality": last_quality,
+            "speakers": all_speakers,
+            "msg": msg,
+            "error": error,
             "current_user": current_user,
         },
     )
+
+
+@web_router.post("/recordings/{recording_id}/reassign-speaker")
+def handle_reassign_recording_speaker(
+    request: Request,
+    recording_id: str,
+    mode: str = Form(...),
+    target_speaker_id: Optional[str] = Form(None),
+    new_gender: str = Form("unknown"),
+    new_age_group: str = Form("unknown"),
+    reason: Optional[str] = Form(None),
+    current_user: User = Depends(auth_service.require_web_roles(*REVIEWER_ROLES)),
+    db: Session = Depends(get_db),
+):
+    from urllib.parse import quote as url_quote
+
+    try:
+        rec_uuid = UUID(recording_id)
+    except ValueError:
+        return RedirectResponse(url="/recordings", status_code=303)
+
+    parsed_target: Optional[UUID] = None
+    if mode == "existing":
+        if not target_speaker_id or not target_speaker_id.strip():
+            return RedirectResponse(
+                url=f"/recordings/{recording_id}?error={url_quote('Veuillez sélectionner un locuteur cible.')}",
+                status_code=303,
+            )
+        try:
+            parsed_target = UUID(target_speaker_id.strip())
+        except ValueError:
+            return RedirectResponse(
+                url=f"/recordings/{recording_id}?error={url_quote('Identifiant de locuteur invalide.')}",
+                status_code=303,
+            )
+
+    try:
+        res = recording_service.reassign_recording_speaker(
+            db=db,
+            recording_id=rec_uuid,
+            mode=mode,
+            target_speaker_id=parsed_target,
+            new_gender=new_gender,
+            new_age_group=new_age_group,
+            reason=reason,
+            actor_user_id=current_user.id,
+            actor_name=current_user.full_name,
+        )
+    except (LookupError, ValueError) as e:
+        return RedirectResponse(
+            url=f"/recordings/{recording_id}?error={url_quote(str(e))}",
+            status_code=303,
+        )
+
+    audit_service.record_audit(
+        db=db,
+        action="recording.reassign_speaker",
+        actor=current_user,
+        target_type="recording",
+        target_id=rec_uuid,
+        details={
+            "recording_code": res["recording"].recording_code,
+            "old_speaker": res["old_speaker_code"],
+            "new_speaker": res["new_speaker_code"],
+            "old_session": res["old_session_code"],
+            "new_session": res["new_session_code"],
+            "created_new_speaker": res["created_new_speaker"],
+            "reason": res["reason"],
+        },
+        ip_address=get_client_ip(request),
+    )
+
+    info = (
+        f"Audio déplacé vers le nouveau locuteur {res['new_speaker_code']} (session {res['new_session_code']})."
+        if res["created_new_speaker"]
+        else f"Audio réaffecté de {res['old_speaker_code']} vers {res['new_speaker_code']}."
+    )
+    return RedirectResponse(url=f"/recordings/{recording_id}?msg={url_quote(info)}", status_code=303)
 
 
 @web_router.post("/recordings/{recording_id}/evaluate")
