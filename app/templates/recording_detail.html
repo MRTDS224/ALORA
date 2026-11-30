@@ -14,6 +14,13 @@
   </div>
 </div>
 
+{% if msg %}
+<div class="alert alert-success" style="margin-bottom: 1rem;">{{ msg }}</div>
+{% endif %}
+{% if error %}
+<div class="alert alert-danger" style="margin-bottom: 1rem;">{{ error }}</div>
+{% endif %}
+
 <div class="form-grid">
   <!-- Fiche Audio, Stimulus & QA Automatique -->
   <section class="card">
@@ -68,7 +75,18 @@
         <tbody>
           <tr>
             <td><strong>Locuteur</strong></td>
-            <td>{{ recording.session.speaker.speaker_code if recording.session and recording.session.speaker else '-' }}</td>
+            <td>
+              {% if recording.session and recording.session.speaker %}
+                <a href="/recordings?speaker_id={{ recording.session.speaker.id }}" style="font-weight: 700; color: var(--primary); text-decoration: none;">
+                  {{ recording.session.speaker.speaker_code }}
+                </a>
+                <small style="color: var(--neutral-600);">
+                  ({{ recording.session.speaker.gender or '-' }}, {{ recording.session.speaker.age_group or '-' }}, {{ recording.session.speaker.region or '-' }})
+                </small>
+              {% else %}
+                -
+              {% endif %}
+            </td>
           </tr>
           <tr>
             <td><strong>Session &amp; Mode</strong></td>
@@ -163,6 +181,81 @@
       {% endfor %}
     </div>
     {% endif %}
+
+    <!-- Réaffectation locuteur (anti speaker-leakage) -->
+    <details style="margin-top: 1.5rem; border-top: 1px solid var(--neutral-200); padding-top: 1rem;">
+      <summary style="cursor: pointer; font-weight: 700; color: var(--neutral-900); font-size: 0.95rem;">
+        Corriger le locuteur (2e voix détectée / anti-leakage)
+      </summary>
+      <p class="subtitle" style="margin: 0.5rem 0 1rem; font-size: 0.86rem;">
+        Déplace uniquement cet audio sans modifier les autres prises du locuteur actuel
+        (<code>{{ recording.session.speaker.speaker_code if recording.session and recording.session.speaker else '-' }}</code>).
+        Le fichier audio reste intact et l'action est tracée dans l'audit.
+      </p>
+
+      <!-- Option A : Créer un nouveau locuteur anonyme -->
+      <div style="background: var(--neutral-50); border: 1px solid var(--neutral-200); border-radius: 8px; padding: 0.95rem; margin-bottom: 0.9rem;">
+        <h4 style="margin: 0 0 0.65rem; font-size: 0.9rem;">Option 1 — Créer un nouveau locuteur anonyme</h4>
+        <form action="/recordings/{{ recording.id }}/reassign-speaker" method="POST">
+          <input type="hidden" name="mode" value="new">
+          <div class="form-grid" style="margin-bottom: 0.75rem;">
+            <div class="form-group" style="margin-bottom: 0;">
+              <label for="new_gender">Genre estimé à l'écoute</label>
+              <select id="new_gender" name="new_gender" class="form-control">
+                <option value="unknown">Inconnu</option>
+                <option value="female">Femme</option>
+                <option value="male">Homme</option>
+              </select>
+            </div>
+            <div class="form-group" style="margin-bottom: 0;">
+              <label for="new_age_group">Tranche d'âge</label>
+              <select id="new_age_group" name="new_age_group" class="form-control">
+                <option value="unknown" selected>Inconnue</option>
+                <option value="18-25">18-25 ans</option>
+                <option value="26-35">26-35 ans</option>
+                <option value="36-50">36-50 ans</option>
+                <option value="50+">50 ans et +</option>
+              </select>
+            </div>
+          </div>
+          <div class="form-group" style="margin-bottom: 0.75rem;">
+            <label for="new_reason">Motif (optionnel)</label>
+            <input type="text" id="new_reason" name="reason" class="form-control" maxlength="300" placeholder="ex: Autre voix détectée sur le même téléphone">
+          </div>
+          <button type="submit" class="btn btn-accent btn-sm">Créer un nouveau locuteur et déplacer cet audio</button>
+        </form>
+      </div>
+
+      <!-- Option B : Rattacher à un locuteur existant -->
+      <div style="background: var(--neutral-50); border: 1px solid var(--neutral-200); border-radius: 8px; padding: 0.95rem;">
+        <h4 style="margin: 0 0 0.65rem; font-size: 0.9rem;">Option 2 — Rattacher à un locuteur existant</h4>
+        <form action="/recordings/{{ recording.id }}/reassign-speaker" method="POST">
+          <input type="hidden" name="mode" value="existing">
+          <div class="form-group" style="margin-bottom: 0.75rem;">
+            <label for="target_speaker_id">Locuteur cible *</label>
+            <select id="target_speaker_id" name="target_speaker_id" class="form-control" data-searchable data-search-placeholder="Rechercher un SPK_… (les plus récents en haut)" required>
+              <option value="">-- Sélectionner un locuteur --</option>
+              {% for sp in speakers %}
+                {% if not (recording.session and recording.session.speaker and sp.id == recording.session.speaker.id) %}
+                <option value="{{ sp.id }}">
+                  {{ sp.speaker_code }} · {{ sp.gender or '-' }} · {{ sp.age_group or '-' }} · {{ sp.region or '-' }}
+                </option>
+                {% endif %}
+              {% endfor %}
+            </select>
+          </div>
+          <div class="form-group" style="margin-bottom: 0.75rem;">
+            <label for="existing_reason">Motif (optionnel)</label>
+            <input type="text" id="existing_reason" name="reason" class="form-control" maxlength="300" placeholder="ex: Même voix que SPK_000081">
+          </div>
+          <button type="submit" class="btn btn-secondary btn-sm">Déplacer vers ce locuteur</button>
+        </form>
+      </div>
+    </details>
   </section>
 </div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script src="{{ static_url('js/searchable_select.js') }}"></script>
 {% endblock %}

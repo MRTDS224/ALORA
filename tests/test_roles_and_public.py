@@ -624,3 +624,91 @@ def test_field_ux_one_click_collect_security_and_consistency():
         assert tr.language == "sus"
     finally:
         db.close()
+
+
+def test_recording_speaker_filter_and_reassign_anti_leakage():
+    """Verify /recordings speaker filter + group-by-speaker + anti-leakage speaker reassignment & audit."""
+    from app.models import AuditLog, Recording, Session as SessionModel, Speaker
+    from app.schemas.session import SessionCreate
+    from app.schemas.speaker import SpeakerCreate
+    from app.services import session as session_service
+    from app.services import speaker as speaker_service
+
+    cred = uuid.uuid4().hex
+    col_email = f"col_re_{uuid.uuid4().hex[:6]}@alora.local"
+    rev_email = f"rev_re_{uuid.uuid4().hex[:6]}@alora.local"
+    db = SessionLocal()
+    try:
+        auth_service.create_user(db, col_email, "Col Reassign", cred, role="collector")
+        rev_user = auth_service.create_user(db, rev_email, "Rev Reassign", cred, role="reviewer")
+        rev_id = rev_user.id
+
+        spk_orig = speaker_service.create_speaker(
+            db, SpeakerCreate(age_group="26-35", gender="male", region="Kindia", native_language="Soussou")
+        )
+        sess_orig = session_service.create_session(
+            db, SessionCreate(speaker_id=spk_orig.id, location="Kindia", target_task="asr", language="sus", source="public_web")
+        )
+        rec_a = Recording(recording_code=f"REC_RA_{uuid.uuid4().hex[:6]}", session_id=sess_orig.id, audio_object_key="raw/t/a.wav", duration_seconds=12.0)
+        rec_b = Recording(recording_code=f"REC_RB_{uuid.uuid4().hex[:6]}", session_id=sess_orig.id, audio_object_key="raw/t/b.wav", duration_seconds=15.0)
+        rec_c = Recording(recording_code=f"REC_RC_{uuid.uuid4().hex[:6]}", session_id=sess_orig.id, audio_object_key="raw/t/c.wav", duration_seconds=18.0)
+        db.add_all([rec_a, rec_b, rec_c])
+        db.commit()
+        spk_orig_id, sess_orig_id = spk_orig.id, sess_orig.id
+        rec_a_id, rec_b_id, rec_c_id = rec_a.id, rec_b.id, rec_c.id
+    finally:
+        db.close()
+
+    # 1. RBAC: collector cannot reassign speakers (403)
+    col = TestClient(app)
+    assert col.post("/login", data={"email": col_email, "password": cred}, follow_redirects=False).status_code == 303
+    assert col.post(f"/recordings/{rec_b_id}/reassign-speaker", data={"mode": "new"}, follow_redirects=False).status_code == 403
+
+    # 2. Reviewer filters and groups /recordings by speaker
+    rev = TestClient(app)
+    assert rev.post("/login", data={"email": rev_email, "password": cred}, follow_redirects=False).status_code == 303
+    r_filt = rev.get(f"/recordings?speaker_id={spk_orig_id}&group_by=speaker")
+    assert r_filt.status_code == 200
+    assert str(rec_a_id) in r_filt.text and str(rec_b_id) in r_filt.text
+
+    # 3. Reassign rec_b to a NEW anonymous speaker (rec_a must stay on original speaker!)
+    r_new = rev.post(
+        f"/recordings/{rec_b_id}/reassign-speaker",
+        data={"mode": "new", "new_gender": "female", "new_age_group": "unknown", "reason": "2e voix féminine"},
+        follow_redirects=False,
+    )
+    assert r_new.status_code == 303
+    assert "msg=" in r_new.headers.get("location", "")
+
+    db = SessionLocal()
+    try:
+        db_a = db.query(Recording).filter(Recording.id == rec_a_id).first()
+        db_b = db.query(Recording).filter(Recording.id == rec_b_id).first()
+        assert db_a.session_id == sess_orig_id
+        assert db_b.session_id != sess_orig_id
+        new_sess_id = db_b.session_id
+        new_spk = db.query(Speaker).filter(Speaker.id == db_b.session.speaker_id).first()
+        assert new_spk is not None and new_spk.id != spk_orig_id
+        assert new_spk.gender == "female"
+        assert new_spk.age_group == "unknown"
+        assert new_spk.region == "Kindia"
+        new_spk_id = new_spk.id
+    finally:
+        db.close()
+
+    # 4. Reassign rec_c to the EXISTING newly created speaker (must reuse compatible session!)
+    r_ex = rev.post(
+        f"/recordings/{rec_c_id}/reassign-speaker",
+        data={"mode": "existing", "target_speaker_id": str(new_spk_id), "reason": "Même voix que rec_b"},
+        follow_redirects=False,
+    )
+    assert r_ex.status_code == 303
+
+    db = SessionLocal()
+    try:
+        db_c = db.query(Recording).filter(Recording.id == rec_c_id).first()
+        assert db_c.session_id == new_sess_id
+        audits = db.query(AuditLog).filter(AuditLog.actor_user_id == rev_id, AuditLog.action == "recording.reassign_speaker").all()
+        assert len(audits) == 2
+    finally:
+        db.close()

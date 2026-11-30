@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 
-{% block title %}Validation & Enregistrements — ALORA{% endblock %}
+{% block title %}Validation &amp; Enregistrements — ALORA{% endblock %}
 
 {% block content %}
 <div class="page-header">
@@ -13,84 +13,190 @@
   </div>
 </div>
 
+{% set spk_q = '&speaker_id=' ~ selected_speaker_id if selected_speaker_id else '' %}
+{% set grp_q = '&group_by=speaker' if group_by_speaker else '' %}
+
 <div class="card">
-  <!-- Filtres par statut -->
-  <div style="display: flex; gap: 0.5rem; margin-bottom: 1.5rem; flex-wrap: wrap;">
-    <a href="/recordings" class="btn btn-sm {% if not current_status %}btn-primary{% else %}btn-secondary{% endif %}">Tous</a>
-    <a href="/recordings?status=uploaded" class="btn btn-sm {% if current_status == 'uploaded' %}btn-primary{% else %}btn-secondary{% endif %}">
-      À valider (Uploaded)
-    </a>
-    <a href="/recordings?status=validated" class="btn btn-sm {% if current_status == 'validated' %}btn-primary{% else %}btn-secondary{% endif %}">
-      Validés
-    </a>
-    <a href="/recordings?status=transcribed" class="btn btn-sm {% if current_status == 'transcribed' %}btn-primary{% else %}btn-secondary{% endif %}">
-      Transcrits
-    </a>
-    <a href="/recordings?status=rejected" class="btn btn-sm {% if current_status == 'rejected' %}btn-primary{% else %}btn-secondary{% endif %}">
-      Rejetés
-    </a>
+  <!-- Barre de filtres : Statut + Locuteur + Groupement -->
+  <div style="display: flex; flex-wrap: wrap; gap: 1rem; align-items: flex-end; justify-content: space-between; margin-bottom: 1.5rem;">
+    <!-- Filtres par statut -->
+    <div style="display: flex; gap: 0.45rem; flex-wrap: wrap;">
+      <a href="/recordings?{% if selected_speaker_id %}speaker_id={{ selected_speaker_id }}{% endif %}{% if group_by_speaker %}{% if selected_speaker_id %}&{% endif %}group_by=speaker{% endif %}"
+         class="btn btn-sm {% if not current_status %}btn-primary{% else %}btn-secondary{% endif %}">Tous</a>
+      <a href="/recordings?status=uploaded{{ spk_q }}{{ grp_q }}"
+         class="btn btn-sm {% if current_status == 'uploaded' %}btn-primary{% else %}btn-secondary{% endif %}">
+        À valider (Uploaded)
+      </a>
+      <a href="/recordings?status=validated{{ spk_q }}{{ grp_q }}"
+         class="btn btn-sm {% if current_status == 'validated' %}btn-primary{% else %}btn-secondary{% endif %}">
+        Validés
+      </a>
+      <a href="/recordings?status=transcribed{{ spk_q }}{{ grp_q }}"
+         class="btn btn-sm {% if current_status == 'transcribed' %}btn-primary{% else %}btn-secondary{% endif %}">
+        Transcrits
+      </a>
+      <a href="/recordings?status=rejected{{ spk_q }}{{ grp_q }}"
+         class="btn btn-sm {% if current_status == 'rejected' %}btn-primary{% else %}btn-secondary{% endif %}">
+        Rejetés
+      </a>
+    </div>
+
+    <!-- Filtre par locuteur + bouton Grouper par locuteur -->
+    <form method="GET" action="/recordings" style="display: flex; gap: 0.6rem; flex-wrap: wrap; align-items: center;">
+      {% if current_status %}
+      <input type="hidden" name="status" value="{{ current_status }}">
+      {% endif %}
+      <div style="min-width: 260px;">
+        <select name="speaker_id" id="filterSpeaker" class="form-control" data-searchable data-search-placeholder="Rechercher un locuteur (SPK_…, ville)…">
+          <option value="">Tous les locuteurs ({{ speaker_options|length }})</option>
+          {% for sp in speaker_options %}
+          <option value="{{ sp.id }}" {% if selected_speaker_id == sp.id|string %}selected{% endif %}>
+            {{ sp.speaker_code }} · {{ sp.region or '-' }} ({{ sp.rec_count }} audio{% if sp.rec_count > 1 %}s{% endif %} · {{ (sp.total_sec / 60)|round(1) }} min)
+          </option>
+          {% endfor %}
+        </select>
+      </div>
+      <label style="display: inline-flex; align-items: center; gap: 0.4rem; font-size: 0.9rem; font-weight: 600; cursor: pointer; white-space: nowrap;">
+        <input type="checkbox" name="group_by" value="speaker" {% if group_by_speaker %}checked{% endif %} onchange="this.form.submit()">
+        Grouper par locuteur
+      </label>
+      <button type="submit" class="btn btn-primary btn-sm">Filtrer</button>
+      {% if selected_speaker_id or group_by_speaker %}
+      <a href="/recordings{% if current_status %}?status={{ current_status }}{% endif %}" class="btn btn-secondary btn-sm">Réinitialiser</a>
+      {% endif %}
+    </form>
   </div>
 
-  <div class="table-container">
-    <table>
-      <thead>
-        <tr>
-          <th>Code</th>
-          <th>Locuteur & Session</th>
-          <th>Prompt / Contenu</th>
-          <th>Durée &amp; QA Auto</th>
-          <th>Lecteur Audio</th>
-          <th>Statut</th>
-          <th>Actions</th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for rec in recordings %}
-        <tr>
-          <td><strong>{{ rec.recording_code }}</strong></td>
-          <td>
-            {% if rec.session and rec.session.speaker %}
-              <strong>{{ rec.session.speaker.speaker_code }}</strong><br>
-              <small style="color: var(--neutral-600);">Session: {{ rec.session.session_code }}</small>
+  {% macro render_recording_row(rec) %}
+  <tr>
+    <td><strong>{{ rec.recording_code }}</strong></td>
+    <td>
+      {% if rec.session and rec.session.speaker %}
+        <a href="/recordings?{% if current_status %}status={{ current_status }}&{% endif %}speaker_id={{ rec.session.speaker.id }}"
+           title="Voir uniquement les audios de {{ rec.session.speaker.speaker_code }}"
+           style="font-weight: 700; color: var(--primary); text-decoration: none;">
+          {{ rec.session.speaker.speaker_code }}
+        </a><br>
+        <small style="color: var(--neutral-600);">Session: {{ rec.session.session_code }}</small>
+      {% else %}
+        Session {{ rec.session.session_code if rec.session else '-' }}
+      {% endif %}
+    </td>
+    <td>
+      {% if rec.prompt %}
+        <strong>{{ rec.prompt.title }}</strong><br>
+        <small style="color: var(--neutral-800); font-style: italic;">« {{ rec.prompt.content|truncate(40) }} »</small>
+      {% else %}
+        <span style="color: var(--neutral-600);">Parole libre</span>
+      {% endif %}
+    </td>
+    <td>
+      {{ rec.duration_seconds|round(1) if rec.duration_seconds else '-' }}s
+      {% if rec.auto_quality_flags %}
+        <br><span class="badge badge-warn">{{ rec.auto_quality_flags }}</span>
+      {% elif rec.snr_db is not none %}
+        <br><small style="color: var(--success); font-weight: 600;">SNR {{ rec.snr_db }} dB</small>
+      {% endif %}
+    </td>
+    <td>
+      <audio src="/api/recordings/{{ rec.id }}/stream" controls preload="none" style="height: 32px; max-width: 180px;"></audio>
+    </td>
+    <td>
+      <span class="badge badge-{{ rec.recording_status }}">
+        {{ rec.recording_status }}
+      </span>
+    </td>
+    <td>
+      <a href="/recordings/{{ rec.id }}" class="btn btn-secondary btn-sm">Détails &amp; Validation</a>
+    </td>
+  </tr>
+  {% endmacro %}
+
+  {% if group_by_speaker %}
+    {% if grouped_recordings %}
+      <p class="subtitle" style="margin-bottom: 1rem;">
+        {{ recordings|length }} enregistrement(s) regroupé(s) sur <strong>{{ grouped_recordings|length }} locuteur(s)</strong>.
+      </p>
+      {% for grp in grouped_recordings %}
+      <details open style="border: 1px solid var(--neutral-200); border-radius: 10px; margin-bottom: 1rem; overflow: hidden;">
+        <summary style="cursor: pointer; padding: 0.75rem 1rem; background: var(--neutral-50); display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem; font-weight: 700;">
+          <span>
+            {% if grp.speaker %}
+              {{ grp.speaker.speaker_code }}
+              <span style="font-weight: 500; color: var(--neutral-600); font-size: 0.9rem;">
+                · {{ grp.speaker.gender or '-' }} · {{ grp.speaker.age_group or '-' }} · {{ grp.speaker.region or '-' }} · {{ grp.speaker.native_language or '-' }}
+              </span>
             {% else %}
-              Session {{ rec.session.session_code if rec.session else '-' }}
+              Locuteur inconnu
             {% endif %}
-          </td>
-          <td>
-            {% if rec.prompt %}
-              <strong>{{ rec.prompt.title }}</strong><br>
-              <small style="color: var(--neutral-800); font-style: italic;">« {{ rec.prompt.content|truncate(40) }} »</small>
-            {% else %}
-              <span style="color: var(--neutral-600);">Parole libre</span>
-            {% endif %}
-          </td>
-          <td>
-            {{ rec.duration_seconds|round(1) if rec.duration_seconds else '-' }}s
-            {% if rec.auto_quality_flags %}
-              <br><span class="badge badge-warn">{{ rec.auto_quality_flags }}</span>
-            {% elif rec.snr_db is not none %}
-              <br><small style="color: var(--success); font-weight: 600;">SNR {{ rec.snr_db }} dB</small>
-            {% endif %}
-          </td>
-          <td>
-            <audio src="/api/recordings/{{ rec.id }}/stream" controls preload="none" style="height: 32px; max-width: 180px;"></audio>
-          </td>
-          <td>
-            <span class="badge badge-{{ rec.recording_status }}">
-              {{ rec.recording_status }}
-            </span>
-          </td>
-          <td>
-            <a href="/recordings/{{ rec.id }}" class="btn btn-secondary btn-sm">Détails & Validation</a>
-          </td>
-        </tr>
-        {% else %}
-        <tr>
-          <td colspan="7" style="text-align: center; color: var(--neutral-600);">Aucun enregistrement correspondant.</td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
+          </span>
+          <span style="display: flex; gap: 0.45rem; align-items: center;">
+            <span class="badge badge-uploaded">{{ grp.recordings|length }} audio(s)</span>
+            <span class="badge badge-validated">{{ (grp.total_sec / 60)|round(1) }} min</span>
+          </span>
+        </summary>
+        <div class="table-container" style="border-top: 1px solid var(--neutral-200);">
+          <table>
+            <thead>
+              <tr>
+                <th>Code</th>
+                <th>Locuteur &amp; Session</th>
+                <th>Prompt / Contenu</th>
+                <th>Durée &amp; QA Auto</th>
+                <th>Lecteur Audio</th>
+                <th>Statut</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for rec in grp.recordings %}
+                {{ render_recording_row(rec) }}
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </details>
+      {% endfor %}
+    {% else %}
+      <p style="text-align: center; color: var(--neutral-600); padding: 1.5rem 0;">Aucun enregistrement correspondant.</p>
+    {% endif %}
+  {% else %}
+    <div class="table-container">
+      <table>
+        <thead>
+          <tr>
+            <th>Code</th>
+            <th>Locuteur &amp; Session</th>
+            <th>Prompt / Contenu</th>
+            <th>Durée &amp; QA Auto</th>
+            <th>Lecteur Audio</th>
+            <th>Statut</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for rec in recordings %}
+            {{ render_recording_row(rec) }}
+          {% else %}
+          <tr>
+            <td colspan="7" style="text-align: center; color: var(--neutral-600);">Aucun enregistrement correspondant.</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% endif %}
 </div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script src="{{ static_url('js/searchable_select.js') }}"></script>
+<script>
+  (function () {
+    const spkSel = document.getElementById("filterSpeaker");
+    if (spkSel && spkSel.form) {
+      spkSel.addEventListener("change", () => spkSel.form.submit());
+    }
+  })();
+</script>
 {% endblock %}

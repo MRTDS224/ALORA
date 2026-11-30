@@ -6,7 +6,7 @@ from uuid import UUID
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 from app.core.logging import get_logger
-from app.models import Prompt, Recording, Session as SessionModel
+from app.models import Prompt, Recording, Session as SessionModel, Speaker
 from app.services.audio_qa import analyze_wav_bytes
 from app.services.storage import storage_service
 
@@ -190,8 +190,13 @@ def get_recordings(
     status: Optional[str] = None,
     session_id: Optional[UUID] = None,
     prompt_id: Optional[UUID] = None,
+    speaker_id: Optional[UUID] = None,
 ) -> List[Recording]:
     q = db.query(Recording)
+    if speaker_id:
+        q = q.join(SessionModel, Recording.session_id == SessionModel.id).filter(
+            SessionModel.speaker_id == speaker_id
+        )
     if status:
         q = q.filter(Recording.recording_status == status)
     if session_id:
@@ -200,6 +205,33 @@ def get_recordings(
         q = q.filter(Recording.prompt_id == prompt_id)
 
     return q.order_by(Recording.created_at.desc()).offset(skip).limit(limit).all()
+
+
+def get_speakers_with_recording_counts(
+    db: Session,
+    status: Optional[str] = None,
+):
+    """Return active speakers with their recording counts and total duration (for /recordings filter)."""
+    q = (
+        db.query(
+            Speaker.id,
+            Speaker.speaker_code,
+            Speaker.region,
+            Speaker.gender,
+            Speaker.age_group,
+            func.count(Recording.id).label("rec_count"),
+            func.coalesce(func.sum(Recording.duration_seconds), 0.0).label("total_sec"),
+        )
+        .join(SessionModel, SessionModel.speaker_id == Speaker.id)
+        .join(Recording, Recording.session_id == SessionModel.id)
+    )
+    if status:
+        q = q.filter(Recording.recording_status == status)
+    return (
+        q.group_by(Speaker.id, Speaker.speaker_code, Speaker.region, Speaker.gender, Speaker.age_group)
+        .order_by(func.count(Recording.id).desc(), Speaker.speaker_code.asc())
+        .all()
+    )
 
 
 def get_recording_by_id(db: Session, recording_id: UUID) -> Optional[Recording]:
@@ -213,3 +245,120 @@ def update_recording_status(db: Session, recording_id: UUID, new_status: str) ->
         db.commit()
         db.refresh(recording)
     return recording
+
+
+def reassign_recording_speaker(
+    db: Session,
+    recording_id: UUID,
+    mode: str,
+    target_speaker_id: Optional[UUID] = None,
+    new_gender: str = "unknown",
+    new_age_group: str = "unknown",
+    reason: Optional[str] = None,
+    actor_user_id: Optional[UUID] = None,
+    actor_name: Optional[str] = None,
+) -> dict:
+    """
+    Reassign a single recording to another (existing or newly created anonymous) speaker
+    without modifying the original session or affecting other recordings of the original speaker.
+    """
+    from app.core.languages import normalize_choice
+    from app.schemas.session import SessionCreate
+    from app.schemas.speaker import SpeakerCreate
+    from app.services import session as session_service
+    from app.services import speaker as speaker_service
+
+    rec = get_recording_by_id(db, recording_id)
+    if not rec:
+        raise LookupError("Enregistrement non trouvé.")
+
+    old_session = rec.session
+    old_speaker = old_session.speaker if old_session else None
+    old_speaker_code = old_speaker.speaker_code if old_speaker else "-"
+    old_session_code = old_session.session_code if old_session else "-"
+
+    created_new_speaker = False
+    if mode == "existing":
+        if not target_speaker_id:
+            raise ValueError("Veuillez sélectionner un locuteur cible.")
+        target_speaker = speaker_service.get_speaker_by_id(db, target_speaker_id)
+        if not target_speaker:
+            raise LookupError("Locuteur cible introuvable.")
+        if old_speaker and target_speaker.id == old_speaker.id:
+            raise ValueError("Cet enregistrement appartient déjà à ce locuteur.")
+    elif mode == "new":
+        clean_gender = normalize_choice(new_gender, ("female", "male", "other", "unknown"), "unknown")
+        clean_age = normalize_choice(new_age_group, ("unknown", "18-25", "26-35", "36-50", "50+"), "unknown")
+        inherited_region = (
+            (old_speaker.region if old_speaker and old_speaker.region else None)
+            or (old_session.location if old_session and old_session.location else None)
+            or "Autre"
+        )
+        inherited_native = (
+            old_speaker.native_language if old_speaker and old_speaker.native_language else "Soussou"
+        )
+        target_speaker = speaker_service.create_speaker(
+            db,
+            SpeakerCreate(
+                age_group=clean_age,
+                gender=clean_gender,
+                region=inherited_region,
+                native_language=inherited_native,
+                consent_status="granted",
+            ),
+        )
+        created_new_speaker = True
+    else:
+        raise ValueError("Mode de réaffectation invalide.")
+
+    # Reuse an existing compatible session for target_speaker, or create one inheriting context
+    lang = old_session.language if old_session and old_session.language else "sus"
+    task = old_session.target_task if old_session and old_session.target_task else "asr"
+    src = old_session.source if old_session and old_session.source else "public_web"
+
+    target_session = (
+        db.query(SessionModel)
+        .filter(
+            SessionModel.speaker_id == target_speaker.id,
+            SessionModel.language == lang,
+            SessionModel.target_task == task,
+            SessionModel.source == src,
+        )
+        .order_by(SessionModel.created_at.desc())
+        .first()
+    )
+
+    clean_reason = (reason.strip()[:300] or None) if reason else None
+    if not target_session:
+        note_text = f"Session créée par réaffectation depuis {old_session_code}"
+        if clean_reason:
+            note_text = f"{note_text} — {clean_reason}"
+        target_session = session_service.create_session(
+            db,
+            SessionCreate(
+                speaker_id=target_speaker.id,
+                location=old_session.location if old_session else target_speaker.region,
+                environment=old_session.environment if old_session else "indoor",
+                target_task=task,
+                language=lang,
+                source=src,
+                device=old_session.device if old_session else "smartphone_mic",
+                collector=actor_name or (old_session.collector if old_session else "reassigned"),
+                notes=note_text,
+            ),
+            collector_user_id=actor_user_id,
+        )
+
+    rec.session_id = target_session.id
+    db.commit()
+    db.refresh(rec)
+
+    return {
+        "recording": rec,
+        "old_speaker_code": old_speaker_code,
+        "new_speaker_code": target_speaker.speaker_code,
+        "old_session_code": old_session_code,
+        "new_session_code": target_session.session_code,
+        "created_new_speaker": created_new_speaker,
+        "reason": clean_reason,
+    }
