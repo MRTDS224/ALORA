@@ -16,6 +16,8 @@
   let audioContext = null;
   let vuRafId = null;
   let activeStream = null;
+  let peakRms = 0;
+  let vuFrameCount = 0;
   const skippedPromptIds = new Set();
 
   const sessionSelect = document.getElementById("session_id");
@@ -37,6 +39,8 @@
   const HARD_MIN_SECONDS = 2.0;
   const IDEAL_MAX_SECONDS = 30.0;
   const SOFT_LONG_SECONDS = 40.0;
+  const SILENCE_RMS_THRESHOLD = 0.003;
+  const MIN_VU_FRAMES_FOR_SILENCE_CHECK = 10;
   const audioPreviewWrap = document.getElementById("audioPreviewWrap");
   const audioPreview = document.getElementById("audioPreview");
   const statusMsg = document.getElementById("statusMsg");
@@ -276,10 +280,15 @@
 
   function startVuMeter(stream) {
     stopVuMeter();
+    peakRms = 0;
+    vuFrameCount = 0;
     try {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       if (!AudioCtx || !vuMeterFill) return;
       audioContext = new AudioCtx();
+      if (audioContext.state === "suspended") {
+        audioContext.resume().catch(() => {});
+      }
       const source = audioContext.createMediaStreamSource(stream);
       const analyser = audioContext.createAnalyser();
       analyser.fftSize = 256;
@@ -294,6 +303,10 @@
           sum += normalized * normalized;
         }
         const rms = Math.sqrt(sum / dataArray.length);
+        if (audioContext && audioContext.state === "running") {
+          vuFrameCount += 1;
+          if (rms > peakRms) peakRms = rms;
+        }
         const pct = Math.min(100, Math.round(rms * 280));
         vuMeterFill.style.width = `${pct}%`;
         vuRafId = requestAnimationFrame(tick);
@@ -322,6 +335,8 @@
     audioChunks = [];
     audioBlob = null;
     recordingDuration = 0;
+    peakRms = 0;
+    vuFrameCount = 0;
     if (timerDisplay) {
       timerDisplay.textContent = "00:00";
       timerDisplay.classList.remove("active");
@@ -394,6 +409,16 @@
           if (btnUpload) btnUpload.disabled = true;
           if (statusMsg) {
             statusMsg.innerHTML = `<div class="alert alert-danger"><strong>Enregistrement vide détecté.</strong> Cliquez sur <em>Recommencer</em> (ou utilisez Chrome/Safari).</div>`;
+          }
+          return;
+        }
+
+        const isSilentTake =
+          vuFrameCount >= MIN_VU_FRAMES_FOR_SILENCE_CHECK && peakRms < SILENCE_RMS_THRESHOLD;
+        if (isSilentTake) {
+          if (btnUpload) btnUpload.disabled = true;
+          if (statusMsg) {
+            statusMsg.innerHTML = `<div class="alert alert-danger"><strong>Aucun son capté par le micro (silence total).</strong> Vérifiez le micro ou un éventuel casque Bluetooth, puis cliquez sur <em>Recommencer</em>.</div>`;
           }
           return;
         }

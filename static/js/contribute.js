@@ -9,6 +9,8 @@
   const HARD_MIN_SECONDS = 2.0;
   const TARGET_SECONDS = 15.0;
   const GAUGE_MAX = 30.0;
+  const SILENCE_RMS_THRESHOLD = 0.003;
+  const MIN_VU_FRAMES_FOR_SILENCE_CHECK = 10;
   const SEEN_STORAGE_KEY = "alora_contrib_seen_v1";
   const MAX_LOCAL_SEEN = 150;
 
@@ -22,6 +24,8 @@
   let timerId = null;
   let audioCtx = null;
   let vuRaf = null;
+  let peakRms = 0;
+  let vuFrameCount = 0;
 
   function loadStoredSeen() {
     try {
@@ -160,6 +164,8 @@
     audioChunks = [];
     audioBlob = null;
     durationSec = 0;
+    peakRms = 0;
+    vuFrameCount = 0;
     cbTimer.textContent = "00:00";
     updateGauge(0);
     if (audioPreview.src && audioPreview.src.startsWith("blob:")) {
@@ -174,10 +180,15 @@
 
   function startVu(stream) {
     stopVu();
+    peakRms = 0;
+    vuFrameCount = 0;
     try {
       const Ctx = window.AudioContext || window.webkitAudioContext;
       if (!Ctx) return;
       audioCtx = new Ctx();
+      if (audioCtx.state === "suspended") {
+        audioCtx.resume().catch(() => {});
+      }
       const src = audioCtx.createMediaStreamSource(stream);
       const analyser = audioCtx.createAnalyser();
       analyser.fftSize = 256;
@@ -190,7 +201,12 @@
           const v = (buf[i] - 128) / 128;
           sum += v * v;
         }
-        cbVuFill.style.width = `${Math.min(100, Math.round(Math.sqrt(sum / buf.length) * 280))}%`;
+        const rms = Math.sqrt(sum / buf.length);
+        if (audioCtx && audioCtx.state === "running") {
+          vuFrameCount += 1;
+          if (rms > peakRms) peakRms = rms;
+        }
+        cbVuFill.style.width = `${Math.min(100, Math.round(rms * 280))}%`;
         vuRaf = requestAnimationFrame(loop);
       }
       loop();
@@ -332,6 +348,30 @@
                 context: "contribute_empty_blob",
                 error_name: "EmptyAudioBlob",
                 error_message: `size=${audioBlob ? audioBlob.size : 0} mime=${finalMime} dur=${durationSec.toFixed(2)}s`,
+                page_url: window.location.pathname,
+                user_agent: navigator.userAgent,
+              }),
+            }).catch(() => {});
+          } catch (_) {}
+          return;
+        }
+
+        const isSilentTake =
+          vuFrameCount >= MIN_VU_FRAMES_FOR_SILENCE_CHECK && peakRms < SILENCE_RMS_THRESHOLD;
+        if (isSilentTake) {
+          btnSend.disabled = true;
+          reviewMsg.className = "cb-msg cb-msg-error";
+          reviewMsg.textContent =
+            "Aucun son n'a été capté par votre micro. Vérifiez qu'il n'est pas coupé (ou débranchez un casque Bluetooth), puis appuyez sur « Recommencer ».";
+          reviewMsg.style.display = "block";
+          try {
+            fetch("/api/public/client-error", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                context: "contribute_silent_mic",
+                error_name: "SilentMicCapture",
+                error_message: `peakRms=${peakRms.toFixed(5)} frames=${vuFrameCount} dur=${durationSec.toFixed(2)}s mime=${finalMime}`,
                 page_url: window.location.pathname,
                 user_agent: navigator.userAgent,
               }),
