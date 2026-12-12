@@ -121,6 +121,9 @@
   <section class="card">
     <h3>Validation Qualité Humaine</h3>
 
+    {% set guide_task_mode = recording.session.target_task if recording.session and recording.session.target_task else 'asr' %}
+    {% include "_validation_guide.html" %}
+
     <form action="/recordings/{{ recording.id }}/evaluate" method="POST">
       <div class="form-group">
         <label for="audio_quality">Qualité acoustique globale</label>
@@ -161,7 +164,10 @@
       </div>
 
       <p class="form-hint" style="margin-bottom: 0.85rem;">
-        Évaluateur enregistré automatiquement : <strong>{{ current_user.full_name }}</strong>.
+        Évaluateur enregistré automatiquement : <strong>{{ current_user.full_name }}</strong>
+        {% if not (recording.session and recording.session.target_task == 'tts') %}
+        · <em>Rappel ASR : bruit léger ou &lt; 15 s reste valide si la voix soussou est claire.</em>
+        {% endif %}
       </p>
 
       <div class="studio-controls" style="max-width: none; margin-bottom: 0;">

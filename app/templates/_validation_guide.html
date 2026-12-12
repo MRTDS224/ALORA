@@ -1,0 +1,54 @@
+{% set is_tts = (guide_task_mode == 'tts') %}
+<details class="validation-guide" style="background: var(--neutral-50); border: 1px solid var(--neutral-200); border-radius: 10px; padding: 0.75rem 1rem; margin-bottom: 1.15rem;">
+  <summary style="cursor: pointer; font-weight: 700; color: var(--neutral-900); font-size: 0.92rem;">
+    {% if is_tts %}
+      Consignes de validation TTS (Studio strict) — Cliquer pour afficher
+    {% else %}
+      Consignes de validation ASR (Quand valider, rejeter et comment noter ?)
+    {% endif %}
+  </summary>
+
+  <div style="margin-top: 0.85rem; font-size: 0.86rem; line-height: 1.55; color: var(--neutral-800);">
+    {% if is_tts %}
+    <div class="alert alert-warning" style="margin-bottom: 0.85rem; font-size: 0.85rem;">
+      <strong>Mode TTS (Synthèse vocale — strict) :</strong> validez uniquement les enregistrements <strong>Bonne qualité + Bruit faible + zéro saturation</strong>, avec un seul locuteur très net en pièce calme.
+    </div>
+    {% endif %}
+
+    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 0.85rem; margin-bottom: 0.85rem;">
+      <div style="background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 8px; padding: 0.75rem;">
+        <strong style="color: #15803d; display: block; margin-bottom: 0.35rem;">Valider si :</strong>
+        <ul style="margin: 0; padding-left: 1.15rem;">
+          <li>Parole bien en <strong>soussou</strong> (1–2 mots de français courants tolérés).</li>
+          <li>Voix <strong>clairement compréhensible</strong> pour un transcripteur.</li>
+          {% if not is_tts %}
+          <li>Bruit de fond léger ou modéré (ventilateur, rue au loin) tant que la voix domine.</li>
+          <li>Badge <code>too_short</code> (&lt; 15 s) : <strong>valider</strong> si la phrase est complète et nette.</li>
+          <li>Description libre même un peu éloignée de la photo.</li>
+          {% endif %}
+        </ul>
+      </div>
+
+      <div style="background: #fef2f2; border: 1px solid #fecaca; border-radius: 8px; padding: 0.75rem;">
+        <strong style="color: #b91c1c; display: block; margin-bottom: 0.35rem;">Rejeter si :</strong>
+        <ul style="margin: 0; padding-left: 1.15rem;">
+          <li>Silence, audio vide, corrompu ou inaudible.</li>
+          <li>Mauvaise langue (français/autre) ou test (« allô 1, 2, 3 »).</li>
+          <li>Bruit, vent ou musique couvrant la voix.</li>
+          <li>Plusieurs voix qui se chevauchent au même volume.</li>
+          <li>Saturation extrême ou données privées (téléphone, nom privé, insultes).</li>
+        </ul>
+      </div>
+    </div>
+
+    <div style="background: #ffffff; border: 1px solid var(--neutral-200); border-radius: 8px; padding: 0.75rem;">
+      <strong style="display: block; margin-bottom: 0.35rem; color: var(--neutral-900);">Barème Qualité acoustique &amp; Bruit ambiant :</strong>
+      <ul style="margin: 0; padding-left: 1.15rem;">
+        <li><strong>Bonne (Good) :</strong> voix très nette, proche du micro, aucune gêne (souvent <code>SNR ≥ 20 dB</code>, sans saturation) → <em>Valider</em>.</li>
+        <li><strong>Moyenne (Fair) :</strong> voix un peu lointaine ou bruit de fond audible, mais <strong>100 % compréhensible</strong> (<code>SNR 10–20 dB</code>) → <em>Valider en ASR</em>.</li>
+        <li><strong>Mauvaise (Poor) :</strong> voix étouffée, saturée, coupée ou noyée dans le bruit → <em>Rejeter</em>.</li>
+        <li><strong>Bruit :</strong> <em>Faible</em> (calme) · <em>Modéré</em> (ventilateur/rue au loin, voix devant) · <em>Élevé</em> (vent/TV/foule qui gêne).</li>
+      </ul>
+    </div>
+  </div>
+</details>
