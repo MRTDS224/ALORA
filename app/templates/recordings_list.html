@@ -17,6 +17,9 @@
 {% set grp_q = '&group_by=speaker' if group_by_speaker else '' %}
 
 <div class="card">
+  {% set guide_task_mode = 'asr' %}
+  {% include "_validation_guide.html" %}
+
   <!-- Barre de filtres : Statut + Locuteur + Groupement -->
   <div style="display: flex; flex-wrap: wrap; gap: 1rem; align-items: flex-end; justify-content: space-between; margin-bottom: 1.5rem;">
     <!-- Filtres par statut -->
