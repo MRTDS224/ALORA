@@ -24,7 +24,7 @@
           {% if not is_tts %}
           <li>Bruit de fond léger ou modéré (ventilateur, rue au loin) tant que la voix domine.</li>
           <li>Badge <code>too_short</code> (&lt; 15 s) : <strong>valider</strong> si la phrase est complète et nette.</li>
-          <li>Description libre même un peu éloignée de la photo.</li>
+          <li>Description libre même un peu éloignée de la photo, hésitations ou reprises naturelles.</li>
           {% endif %}
         </ul>
       </div>
@@ -37,6 +37,7 @@
           <li>Bruit, vent ou musique couvrant la voix.</li>
           <li>Plusieurs voix qui se chevauchent au même volume.</li>
           <li><strong>Anonymat rompu :</strong> la personne se présente ou donne des infos personnelles (nom, prénom, téléphone, adresse…). <em>Indiquez « PII » en note.</em></li>
+          <li><strong>Doublons / répétitions :</strong> même phrase répétée sur plusieurs audios (valider 1 seul, rejeter les autres avec note « doublon ») ou remplissage en boucle.</li>
           <li>Saturation extrême, insultes ou propos inappropriés.</li>
         </ul>
       </div>
