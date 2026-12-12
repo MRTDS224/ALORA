@@ -2,6 +2,7 @@ import datetime
 import hashlib
 from pathlib import Path
 from typing import List, Optional
+from urllib.parse import quote
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, Request, Response, UploadFile
@@ -28,6 +29,7 @@ from app.core.security import (
     check_rate_limit,
     get_client_ip,
     is_secure_cookie,
+    password_version,
     sign_token,
 )
 from app.models import User
@@ -186,7 +188,9 @@ def handle_login(
         safe_dest = "/record"
 
     resp = RedirectResponse(url=safe_dest, status_code=303)
-    token = sign_token({"uid": str(user.id), "role": user.role})
+    token = sign_token(
+        {"uid": str(user.id), "role": user.role, "pwv": password_version(str(user.password_hash))}
+    )
     resp.set_cookie(
         key=SESSION_COOKIE_NAME,
         value=token,
@@ -205,10 +209,96 @@ def handle_logout():
     return resp
 
 
+# --- ACCOUNT PASSWORD (SELF-SERVICE) ---
+@web_router.get("/account/password", response_class=HTMLResponse)
+def page_account_password(
+    request: Request,
+    msg: Optional[str] = None,
+    current_user: User = Depends(auth_service.require_web_roles(*COLLECTOR_ROLES)),
+):
+    return templates.TemplateResponse(
+        request=request,
+        name="account_password.html",
+        context={"current_user": current_user, "error": None, "success": msg},
+    )
+
+
+@web_router.post("/account/password", response_class=HTMLResponse)
+def handle_change_own_password(
+    request: Request,
+    current_password: str = Form(...),
+    new_password: str = Form(...),
+    confirm_password: str = Form(...),
+    current_user: User = Depends(auth_service.require_web_roles(*COLLECTOR_ROLES)),
+    db: Session = Depends(get_db),
+):
+    if not check_rate_limit(f"pwchange:{current_user.id}", max_requests=10, window_seconds=900):
+        return templates.TemplateResponse(
+            request=request,
+            name="account_password.html",
+            context={
+                "current_user": current_user,
+                "error": "Trop de tentatives. Réessayez dans quelques minutes.",
+                "success": None,
+            },
+            status_code=429,
+        )
+
+    try:
+        updated = auth_service.change_own_password(
+            db=db,
+            user=current_user,
+            current_password=current_password,
+            new_password=new_password,
+            confirm_password=confirm_password,
+        )
+    except ValueError as e:
+        return templates.TemplateResponse(
+            request=request,
+            name="account_password.html",
+            context={"current_user": current_user, "error": str(e), "success": None},
+            status_code=400,
+        )
+
+    audit_service.record_audit(
+        db=db,
+        action="user.change_password",
+        actor=updated,
+        target_type="user",
+        target_id=updated.id,
+        details={"email": updated.email},
+        ip_address=get_client_ip(request),
+    )
+
+    resp = templates.TemplateResponse(
+        request=request,
+        name="account_password.html",
+        context={
+            "current_user": updated,
+            "error": None,
+            "success": "Mot de passe mis à jour. Vos autres sessions ont été déconnectées.",
+        },
+    )
+    fresh_token = sign_token(
+        {"uid": str(updated.id), "role": updated.role, "pwv": password_version(str(updated.password_hash))}
+    )
+    resp.set_cookie(
+        key=SESSION_COOKIE_NAME,
+        value=fresh_token,
+        httponly=True,
+        secure=is_secure_cookie(request),
+        samesite="lax",
+        max_age=settings.SESSION_MAX_AGE_SECONDS,
+    )
+    return resp
+
+
 # --- ADMIN USERS ---
 @web_router.get("/admin/users", response_class=HTMLResponse)
 def page_admin_users(
     request: Request,
+    msg: Optional[str] = None,
+    err: Optional[str] = None,
     current_user: User = Depends(auth_service.require_web_roles(*ADMIN_ROLES)),
     db: Session = Depends(get_db),
 ):
@@ -216,7 +306,7 @@ def page_admin_users(
     return templates.TemplateResponse(
         request=request,
         name="admin_users.html",
-        context={"users": users, "current_user": current_user, "error": None, "success": None},
+        context={"users": users, "current_user": current_user, "error": err, "success": msg},
     )
 
 
@@ -279,6 +369,46 @@ def handle_toggle_user(
                 ip_address=get_client_ip(request),
             )
     return RedirectResponse(url="/admin/users", status_code=303)
+
+
+@web_router.post("/admin/users/{user_id}/reset-password")
+def handle_admin_reset_password(
+    request: Request,
+    user_id: str,
+    new_password: str = Form(...),
+    current_user: User = Depends(auth_service.require_web_roles(*ADMIN_ROLES)),
+    db: Session = Depends(get_db),
+):
+    try:
+        target_id = UUID(user_id)
+    except ValueError:
+        return RedirectResponse(url="/admin/users?err=" + quote("Identifiant utilisateur invalide."), status_code=303)
+
+    if target_id == current_user.id:
+        return RedirectResponse(
+            url="/account/password?msg=" + quote("Pour modifier votre propre mot de passe, utilisez ce formulaire."),
+            status_code=303,
+        )
+
+    try:
+        updated = auth_service.reset_user_password(db, target_id, new_password)
+    except ValueError as e:
+        return RedirectResponse(url="/admin/users?err=" + quote(str(e)), status_code=303)
+
+    if not updated:
+        return RedirectResponse(url="/admin/users?err=" + quote("Compte introuvable."), status_code=303)
+
+    audit_service.record_audit(
+        db=db,
+        action="user.reset_password",
+        actor=current_user,
+        target_type="user",
+        target_id=updated.id,
+        details={"email": updated.email},
+        ip_address=get_client_ip(request),
+    )
+    msg = f"Mot de passe réinitialisé pour {updated.full_name} ({updated.email}). Ses anciennes sessions ont été révoquées."
+    return RedirectResponse(url="/admin/users?msg=" + quote(msg), status_code=303)
 
 
 # --- ADMIN AUDIT LOGS (ADMIN ONLY) ---

@@ -726,3 +726,123 @@ def test_recording_speaker_filter_and_reassign_anti_leakage():
         assert len(audits) == 2
     finally:
         db.close()
+
+
+def test_admin_password_reset_self_change_and_session_revocation():
+    from app.models import AuditLog
+
+    def _login_client(email: str, password: str, ip: str = "198.51.100.10") -> TestClient:
+        c = TestClient(app)
+        resp = c.post(
+            "/login",
+            data={"email": email, "password": password},
+            headers={"X-Forwarded-For": ip},
+            follow_redirects=False,
+        )
+        assert resp.status_code == 303, f"Login failed for {email}: {resp.status_code}"
+        return c
+
+    db = SessionLocal()
+    try:
+        auth_service.create_user(db, "pw.admin@alora.local", "PW Admin", "AdminPass2026!", "admin")
+        auth_service.create_user(db, "pw.rev@alora.local", "PW Reviewer", "RevPass2026!", "reviewer")
+        col_u = auth_service.create_user(db, "pw.col@alora.local", "PW Collector", "ColPass2026!", "collector")
+        col_id = col_u.id
+    finally:
+        db.close()
+
+    adm = _login_client("pw.admin@alora.local", "AdminPass2026!")
+    rev = _login_client("pw.rev@alora.local", "RevPass2026!")
+    col_sess1 = _login_client("pw.col@alora.local", "ColPass2026!")
+
+    # Collector is currently logged in
+    assert col_sess1.get("/record", follow_redirects=False).status_code == 200
+
+    # 1. RBAC: reviewer cannot reset someone else's password
+    r_forb = rev.post(
+        f"/admin/users/{col_id}/reset-password",
+        data={"new_password": "HackedPass123!"},
+        follow_redirects=False,
+    )
+    assert r_forb.status_code == 403
+
+    # 2. Validation: password too short (< 8 chars) is rejected and does NOT revoke session
+    r_short = adm.post(
+        f"/admin/users/{col_id}/reset-password",
+        data={"new_password": "short"},
+        follow_redirects=False,
+    )
+    assert r_short.status_code == 303
+    assert "err=" in r_short.headers["location"]
+    assert col_sess1.get("/record", follow_redirects=False).status_code == 200
+
+    # 3. Admin resets collector's password -> immediately revokes collector's active session!
+    r_reset = adm.post(
+        f"/admin/users/{col_id}/reset-password",
+        data={"new_password": "TempReset2026!"},
+        follow_redirects=False,
+    )
+    assert r_reset.status_code == 303
+    assert "msg=" in r_reset.headers["location"]
+
+    # Old session cookie MUST now be rejected (redirected to /login)
+    r_revoked = col_sess1.get("/record", follow_redirects=False)
+    assert r_revoked.status_code == 303
+    assert "/login" in r_revoked.headers["location"]
+
+    # Old password fails, new temporary password succeeds
+    c_fail = TestClient(app)
+    assert (
+        c_fail.post(
+            "/login",
+            data={"email": "pw.col@alora.local", "password": "ColPass2026!"},
+            headers={"X-Forwarded-For": "198.51.100.11"},
+        ).status_code
+        == 401
+    )
+    col_sess2 = _login_client("pw.col@alora.local", "TempReset2026!", ip="198.51.100.12")
+    col_sess_other = _login_client("pw.col@alora.local", "TempReset2026!", ip="198.51.100.13")
+    assert col_sess2.get("/record", follow_redirects=False).status_code == 200
+    assert col_sess_other.get("/record", follow_redirects=False).status_code == 200
+
+    # 4. Self-service password change: wrong current password -> 400
+    r_bad = col_sess2.post(
+        "/account/password",
+        data={
+            "current_password": "WrongPassword!",
+            "new_password": "PersonalStrong2026!",
+            "confirm_password": "PersonalStrong2026!",
+        },
+    )
+    assert r_bad.status_code == 400
+
+    # Valid self-service change -> keeps col_sess2 logged in, revokes col_sess_other!
+    r_ok = col_sess2.post(
+        "/account/password",
+        data={
+            "current_password": "TempReset2026!",
+            "new_password": "PersonalStrong2026!",
+            "confirm_password": "PersonalStrong2026!",
+        },
+    )
+    assert r_ok.status_code == 200
+    assert "Mot de passe mis à jour" in r_ok.text
+    assert col_sess2.get("/record", follow_redirects=False).status_code == 200
+
+    # Other browser session MUST be revoked
+    r_other = col_sess_other.get("/record", follow_redirects=False)
+    assert r_other.status_code == 303
+    assert "/login" in r_other.headers["location"]
+
+    # 5. Audit logs exist and NEVER contain plaintext passwords
+    db = SessionLocal()
+    try:
+        reset_logs = db.query(AuditLog).filter(AuditLog.action == "user.reset_password", AuditLog.target_id == str(col_id)).all()
+        change_logs = db.query(AuditLog).filter(AuditLog.action == "user.change_password", AuditLog.target_id == str(col_id)).all()
+        assert len(reset_logs) == 1
+        assert len(change_logs) == 1
+        for log in reset_logs + change_logs:
+            assert "TempReset2026!" not in str(log.details or "")
+            assert "PersonalStrong2026!" not in str(log.details or "")
+    finally:
+        db.close()

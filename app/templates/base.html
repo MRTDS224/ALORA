@@ -96,6 +96,9 @@
       Data First • Recherche scientifique • {{ current_year or 2026 }} •
       <a href="https://github.com/MRTDS224/ALORA" target="_blank" rel="noopener noreferrer">GitHub MRTDS224/ALORA</a> •
       <a href="/confidentialite">Confidentialité</a> •
+      {% if current_user %}
+      <a href="/account/password">Mot de passe</a> •
+      {% endif %}
       <button type="button" id="staffOpenBugModal" style="background: none; border: none; color: var(--primary); font: inherit; font-weight: 600; cursor: pointer; text-decoration: underline; padding: 0;">Signaler un bug</button>
     </p>
   </footer>

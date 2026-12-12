@@ -89,13 +89,29 @@
             </td>
             <td>
               {% if current_user and u.id != current_user.id %}
-              <form action="/admin/users/{{ u.id }}/toggle" method="POST" style="display: inline;">
-                <button type="submit" class="btn btn-secondary btn-sm">
-                  {% if u.is_active %}Désactiver{% else %}Réactiver{% endif %}
-                </button>
-              </form>
+              <div style="display: flex; flex-direction: column; gap: 0.45rem; align-items: flex-start;">
+                <form action="/admin/users/{{ u.id }}/toggle" method="POST" style="display: inline;">
+                  <button type="submit" class="btn btn-secondary btn-sm">
+                    {% if u.is_active %}Désactiver{% else %}Réactiver{% endif %}
+                  </button>
+                </form>
+                <details style="width: 100%; max-width: 280px;">
+                  <summary style="cursor: pointer; font-size: 0.82rem; font-weight: 600; color: var(--primary);">Réinitialiser MDP</summary>
+                  <form action="/admin/users/{{ u.id }}/reset-password" method="POST" style="margin-top: 0.5rem; padding: 0.65rem; background: var(--neutral-50); border: 1px solid var(--neutral-200); border-radius: 8px; display: flex; flex-direction: column; gap: 0.45rem;">
+                    <label for="reset_pw_{{ u.id }}" style="font-size: 0.78rem; margin: 0;">Nouveau MDP temporaire (8+ car.)</label>
+                    <div class="password-wrap">
+                      <input type="password" id="reset_pw_{{ u.id }}" name="new_password" class="form-control" minlength="8" autocomplete="new-password" required style="font-size: 0.85rem; padding: 0.4rem 3.8rem 0.4rem 0.55rem;">
+                      <button type="button" class="password-toggle" data-toggle-password="reset_pw_{{ u.id }}" aria-pressed="false" aria-label="Afficher le mot de passe">Afficher</button>
+                    </div>
+                    <div style="display: flex; gap: 0.35rem; flex-wrap: wrap;">
+                      <button type="button" class="btn btn-secondary btn-sm" data-generate-password="reset_pw_{{ u.id }}" style="font-size: 0.78rem;">Générer</button>
+                      <button type="submit" class="btn btn-primary btn-sm" style="font-size: 0.78rem;">Appliquer</button>
+                    </div>
+                  </form>
+                </details>
+              </div>
               {% else %}
-              <small style="color: var(--neutral-600);">Votre compte</small>
+              <small style="color: var(--neutral-600);">Votre compte · <a href="/account/password" style="color: var(--primary); font-weight: 600;">Changer mon MDP</a></small>
               {% endif %}
             </td>
           </tr>
@@ -105,4 +121,28 @@
     </div>
   </section>
 </div>
+<script>
+  document.querySelectorAll("[data-generate-password]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var target = document.getElementById(btn.getAttribute("data-generate-password"));
+      if (!target) return;
+      var alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%";
+      var bytes = new Uint8Array(12);
+      window.crypto.getRandomValues(bytes);
+      var out = "";
+      for (var i = 0; i < bytes.length; i++) {
+        out += alphabet[bytes[i] % alphabet.length];
+      }
+      target.value = out;
+      target.type = "text";
+      var toggle = target.parentElement && target.parentElement.querySelector("[data-toggle-password]");
+      if (toggle) {
+        toggle.textContent = "Masquer";
+        toggle.setAttribute("aria-pressed", "true");
+      }
+      target.focus();
+      target.select();
+    });
+  });
+</script>
 {% endblock %}

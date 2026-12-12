@@ -12,6 +12,7 @@ from app.core.config import settings
 SESSION_COOKIE_NAME = "alora_session"
 CONTRIBUTOR_COOKIE_NAME = "alora_contributor"
 VALID_ROLES = ("collector", "reviewer", "admin")
+MIN_PASSWORD_LENGTH = 8
 
 
 def hash_password(password: str) -> str:
@@ -33,6 +34,11 @@ def verify_password(password: str, stored_hash: str) -> bool:
         return hmac.compare_digest(actual, expected)
     except Exception:
         return False
+
+
+def password_version(stored_hash: str) -> str:
+    """Short deterministic fingerprint of a user's password hash for stateless session revocation."""
+    return hashlib.sha256(stored_hash.encode("utf-8")).hexdigest()[:16]
 
 
 def sign_token(payload: Dict[str, Any]) -> str:

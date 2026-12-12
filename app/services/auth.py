@@ -1,3 +1,4 @@
+import hmac
 from typing import List, Optional
 from uuid import UUID
 from fastapi import Depends, HTTPException, Request, status
@@ -6,9 +7,11 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.security import (
+    MIN_PASSWORD_LENGTH,
     SESSION_COOKIE_NAME,
     VALID_ROLES,
     hash_password,
+    password_version,
     verify_password,
     verify_token,
 )
@@ -103,6 +106,41 @@ def update_user_role(db: Session, user_id: UUID, new_role: str) -> Optional[User
     return user
 
 
+def reset_user_password(db: Session, user_id: UUID, new_password: str) -> Optional[User]:
+    """Admin-initiated password reset. Re-hashes with scrypt and invalidates existing sessions via pwv."""
+    if not new_password or len(new_password) < MIN_PASSWORD_LENGTH:
+        raise ValueError(f"Le mot de passe doit contenir au moins {MIN_PASSWORD_LENGTH} caractères.")
+    user = get_user_by_id(db, user_id)
+    if not user:
+        return None
+    user.password_hash = hash_password(new_password)
+    db.commit()
+    db.refresh(user)
+    return user
+
+
+def change_own_password(
+    db: Session,
+    user: User,
+    current_password: str,
+    new_password: str,
+    confirm_password: str,
+) -> User:
+    """Self-service password change requiring verification of the current password."""
+    if not verify_password(current_password or "", str(user.password_hash)):
+        raise ValueError("Mot de passe actuel incorrect.")
+    if not new_password or len(new_password) < MIN_PASSWORD_LENGTH:
+        raise ValueError(f"Le nouveau mot de passe doit contenir au moins {MIN_PASSWORD_LENGTH} caractères.")
+    if new_password != confirm_password:
+        raise ValueError("Les deux nouveaux mots de passe ne correspondent pas.")
+    if new_password == current_password:
+        raise ValueError("Le nouveau mot de passe doit être différent de l'actuel.")
+    user.password_hash = hash_password(new_password)
+    db.commit()
+    db.refresh(user)
+    return user
+
+
 def ensure_default_admin(db: Session) -> Optional[User]:
     """Idempotently bootstrap the initial admin account from settings if no admin exists."""
     existing_admin = db.query(User).filter(User.role == "admin").first()
@@ -147,6 +185,9 @@ def get_current_user_optional(
         return None
     user = get_user_by_id(db, uid)
     if not user or not user.is_active:
+        return None
+    token_pwv = payload.get("pwv")
+    if not token_pwv or not hmac.compare_digest(str(token_pwv), password_version(str(user.password_hash))):
         return None
     return user
 
