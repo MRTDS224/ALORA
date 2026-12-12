@@ -85,3 +85,34 @@ def attach_consent_audio(
     db.commit()
     db.refresh(speaker)
     return speaker
+
+
+def update_speaker_metadata(
+    db: Session,
+    speaker_id: UUID,
+    gender: Optional[str] = None,
+    age_group: Optional[str] = None,
+):
+    """Update controlled demographic fields on an existing speaker (validated against allowlists)."""
+    from app.core.languages import normalize_choice
+
+    speaker = get_speaker_by_id(db, speaker_id)
+    if not speaker:
+        return None, {}
+
+    changes = {}
+    if gender is not None:
+        clean_gender = normalize_choice(gender, ("female", "male", "other", "unknown"), speaker.gender or "unknown")
+        if clean_gender != speaker.gender:
+            changes["gender"] = {"old": speaker.gender, "new": clean_gender}
+            speaker.gender = clean_gender
+    if age_group is not None:
+        clean_age = normalize_choice(age_group, ("unknown", "18-25", "26-35", "36-50", "50+"), speaker.age_group or "unknown")
+        if clean_age != speaker.age_group:
+            changes["age_group"] = {"old": speaker.age_group, "new": clean_age}
+            speaker.age_group = clean_age
+
+    if changes:
+        db.commit()
+        db.refresh(speaker)
+    return speaker, changes

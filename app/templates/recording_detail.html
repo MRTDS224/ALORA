@@ -188,15 +188,50 @@
     </div>
     {% endif %}
 
-    <!-- Réaffectation locuteur (anti speaker-leakage) -->
+    <!-- Correction profil locuteur & Réaffectation (anti speaker-leakage) -->
     <details style="margin-top: 1.5rem; border-top: 1px solid var(--neutral-200); padding-top: 1rem;">
       <summary style="cursor: pointer; font-weight: 700; color: var(--neutral-900); font-size: 0.95rem;">
-        Corriger le locuteur (2e voix détectée / anti-leakage)
+        Corriger le locuteur (genre / profil erroné ou 2e voix détectée)
       </summary>
+
+      {% if recording.session and recording.session.speaker %}
+      {% set cur_spk = recording.session.speaker %}
+      <!-- Option 0 : Corriger directement le profil (ex: homme ayant laissé Femme coché) -->
+      <div style="background: #eef6ff; border: 1px solid #bfdbfe; border-radius: 8px; padding: 0.95rem; margin: 0.75rem 0 0.9rem;">
+        <h4 style="margin: 0 0 0.35rem; font-size: 0.9rem;">Corriger le profil de {{ cur_spk.speaker_code }}</h4>
+        <p class="subtitle" style="margin: 0 0 0.75rem; font-size: 0.82rem;">
+          Utilisez ceci si c'est bien le même locuteur, mais qu'il s'est trompé de genre ou de tranche d'âge au départ.
+        </p>
+        <form action="/recordings/{{ recording.id }}/update-speaker-metadata" method="POST">
+          <div class="form-grid" style="margin-bottom: 0.75rem;">
+            <div class="form-group" style="margin-bottom: 0;">
+              <label for="fix_gender">Genre réel</label>
+              <select id="fix_gender" name="gender" class="form-control">
+                <option value="female" {% if cur_spk.gender == 'female' %}selected{% endif %}>Femme</option>
+                <option value="male" {% if cur_spk.gender == 'male' %}selected{% endif %}>Homme</option>
+                <option value="other" {% if cur_spk.gender == 'other' %}selected{% endif %}>Autre</option>
+                <option value="unknown" {% if cur_spk.gender not in ['female', 'male', 'other'] %}selected{% endif %}>Inconnu</option>
+              </select>
+            </div>
+            <div class="form-group" style="margin-bottom: 0;">
+              <label for="fix_age_group">Tranche d'âge</label>
+              <select id="fix_age_group" name="age_group" class="form-control">
+                <option value="unknown" {% if cur_spk.age_group not in ['18-25', '26-35', '36-50', '50+'] %}selected{% endif %}>Inconnue</option>
+                <option value="18-25" {% if cur_spk.age_group == '18-25' %}selected{% endif %}>18-25 ans</option>
+                <option value="26-35" {% if cur_spk.age_group == '26-35' %}selected{% endif %}>26-35 ans</option>
+                <option value="36-50" {% if cur_spk.age_group == '36-50' %}selected{% endif %}>36-50 ans</option>
+                <option value="50+" {% if cur_spk.age_group == '50+' %}selected{% endif %}>50 ans et +</option>
+              </select>
+            </div>
+          </div>
+          <button type="submit" class="btn btn-primary btn-sm">Enregistrer la correction du profil</button>
+        </form>
+      </div>
+      {% endif %}
+
       <p class="subtitle" style="margin: 0.5rem 0 1rem; font-size: 0.86rem;">
-        Déplace uniquement cet audio sans modifier les autres prises du locuteur actuel
-        (<code>{{ recording.session.speaker.speaker_code if recording.session and recording.session.speaker else '-' }}</code>).
-        Le fichier audio reste intact et l'action est tracée dans l'audit.
+        Ou, si une <strong>2e personne</strong> a parlé sur le même téléphone, déplacez uniquement cet audio sans modifier les autres prises de
+        <code>{{ recording.session.speaker.speaker_code if recording.session and recording.session.speaker else '-' }}</code> :
       </p>
 
       <!-- Option A : Créer un nouveau locuteur anonyme -->

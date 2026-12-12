@@ -485,6 +485,12 @@
     e.preventDefault();
     onboardingError.style.display = "none";
     const fd = new FormData(onboardingForm);
+    const selectedGender = fd.get("gender");
+    if (!selectedGender) {
+      onboardingError.textContent = "Veuillez choisir Femme ou Homme avant de commencer.";
+      onboardingError.style.display = "block";
+      return;
+    }
     const consent = document.getElementById("cbConsent").checked;
 
     btnStartContributing.disabled = true;
@@ -493,7 +499,7 @@
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          gender: fd.get("gender") || "female",
+          gender: selectedGender,
           age_group: fd.get("age_group") || "18-25",
           region: fd.get("region") || "Conakry",
           language: "sus",

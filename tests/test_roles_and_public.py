@@ -659,14 +659,28 @@ def test_recording_speaker_filter_and_reassign_anti_leakage():
     finally:
         db.close()
 
-    # 1. RBAC: collector cannot reassign speakers (403)
+    # 1. RBAC: collector cannot reassign speakers or edit speaker metadata (403)
     col = TestClient(app)
     assert col.post("/login", data={"email": col_email, "password": cred}, follow_redirects=False).status_code == 303
     assert col.post(f"/recordings/{rec_b_id}/reassign-speaker", data={"mode": "new"}, follow_redirects=False).status_code == 403
+    assert col.post(f"/recordings/{rec_a_id}/update-speaker-metadata", data={"gender": "female", "age_group": "26-35"}, follow_redirects=False).status_code == 403
 
-    # 2. Reviewer filters and groups /recordings by speaker
+    # 2. Reviewer filters and groups /recordings by speaker + fixes wrong gender metadata
     rev = TestClient(app)
     assert rev.post("/login", data={"email": rev_email, "password": cred}, follow_redirects=False).status_code == 303
+    r_fix = rev.post(
+        f"/recordings/{rec_a_id}/update-speaker-metadata",
+        data={"gender": "female", "age_group": "36-50"},
+        follow_redirects=False,
+    )
+    assert r_fix.status_code == 303
+    db = SessionLocal()
+    try:
+        fixed = db.query(Speaker).filter(Speaker.id == spk_orig_id).first()
+        assert fixed.gender == "female" and fixed.age_group == "36-50"
+        assert db.query(AuditLog).filter(AuditLog.actor_user_id == rev_id, AuditLog.action == "speaker.update_metadata").count() == 1
+    finally:
+        db.close()
     r_filt = rev.get(f"/recordings?speaker_id={spk_orig_id}&group_by=speaker")
     assert r_filt.status_code == 200
     assert str(rec_a_id) in r_filt.text and str(rec_b_id) in r_filt.text

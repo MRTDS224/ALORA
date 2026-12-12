@@ -957,6 +957,55 @@ def handle_reassign_recording_speaker(
     return RedirectResponse(url=f"/recordings/{recording_id}?msg={url_quote(info)}", status_code=303)
 
 
+@web_router.post("/recordings/{recording_id}/update-speaker-metadata")
+def handle_update_speaker_metadata_from_recording(
+    request: Request,
+    recording_id: str,
+    gender: str = Form(...),
+    age_group: str = Form(...),
+    current_user: User = Depends(auth_service.require_web_roles(*REVIEWER_ROLES)),
+    db: Session = Depends(get_db),
+):
+    from urllib.parse import quote as url_quote
+
+    try:
+        rec_uuid = UUID(recording_id)
+    except ValueError:
+        return RedirectResponse(url="/recordings", status_code=303)
+
+    rec = recording_service.get_recording_by_id(db, rec_uuid)
+    if not rec or not rec.session or not rec.session.speaker:
+        return RedirectResponse(
+            url=f"/recordings/{recording_id}?error={url_quote('Locuteur introuvable pour cet enregistrement.')}",
+            status_code=303,
+        )
+
+    speaker, changes = speaker_service.update_speaker_metadata(
+        db=db,
+        speaker_id=rec.session.speaker.id,
+        gender=gender,
+        age_group=age_group,
+    )
+    if not speaker:
+        return RedirectResponse(url=f"/recordings/{recording_id}", status_code=303)
+
+    if changes:
+        audit_service.record_audit(
+            db=db,
+            action="speaker.update_metadata",
+            actor=current_user,
+            target_type="speaker",
+            target_id=speaker.id,
+            details={"speaker_code": speaker.speaker_code, "recording_code": rec.recording_code, "changes": changes},
+            ip_address=get_client_ip(request),
+        )
+        info = f"Profil de {speaker.speaker_code} mis à jour ({speaker.gender}, {speaker.age_group})."
+    else:
+        info = f"Aucune modification nécessaire sur le profil de {speaker.speaker_code}."
+
+    return RedirectResponse(url=f"/recordings/{recording_id}?msg={url_quote(info)}", status_code=303)
+
+
 @web_router.post("/recordings/{recording_id}/evaluate")
 def handle_evaluate_recording(
     request: Request,
